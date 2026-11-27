@@ -61,7 +61,7 @@ git clone https://github.com/kikkia/yt-cipher.git
 cd yt-cipher
 git clone https://github.com/yt-dlp/ejs.git
 cd ejs
-git checkout cd4e87f52e87ab6d8b318fd3a817adda6fafa8dc
+git checkout c47fb1b54215afa4f6a3d557ad65bb724022f6ba
 cd ..
 deno run --allow-read --allow-write ./scripts/patch-ejs.ts
 ```
@@ -91,10 +91,7 @@ Environment Variables:
 
 - `OVERRIDE_PLAYER_ID` - Forces all requests to use a specific YouTube player script ID (eg. 1a2b3c4d).
 - `OVERRIDE_PLAYER_VARIANT` - Forces all requests to use a specific player variant. Available variants: `IAS`, `IAS_TCC`, `IAS_TCE`, `ES5`, `ES6`, `TV`, `TV_ES6`, `PHONE`, `EMBED`.
-- `POT_CACHE_SIZE` - Max number of minted PO tokens kept in memory. Default: `200`
-- `POT_WORKERS` - Number of workers minting PO tokens. Each one keeps its own BotGuard VM, so raising this costs memory. Default: `1`
-- `POT_MAX_PENDING` - Max queued PO token requests before the service answers `503`. Default: `256`
-- `POT_REQUEST_TIMEOUT` - Milliseconds to wait for a worker before answering `504`. Default: `30000`
+- `METRICS_STALE_TTL_HOURS` - Hours of inactivity after which stale Prometheus series (e.g. rotated `player_id`s and inactive `user_agent`s) are pruned from `/metrics`. Default: `24`. Set to `0` to disable expiry.
 
 ## IPv6 Support
 
@@ -222,50 +219,3 @@ Resolves a raw stream URL by handling the signature and n-parameter decryption, 
   "resolved_url": "..."
 }
 ```
-
-### `POST /generate_potoken`
-
-Mints a PO Token (proof of origin). Returns two tokens so the caller can pick the one its innertube client needs.
-
-**Request Body:**
-
-```json
-{
-  "visitorData": "...",
-  "videoId": "...",
-  "client": "MWEB"
-}
-```
-
-- `visitorData` (string, optional): Existing visitor data to bind against. Generated for you if omitted.
-- `videoId` (string, optional): Video ID to bind against. Omit it and only `visitorDataToken` is returned.
-- `client` (string, optional): Innertube client name, case insensitive. Only affects what `videoIdToken` is bound to.
-
-**Successful Response:**
-
-```json
-{
-  "visitorDataToken": "...",
-  "visitorData": "...",
-  "videoIdToken": "...",
-  "coldStartToken": "...",
-  "expiresAt": "2026-01-01T00:00:00.000Z"
-}
-```
-
-- `visitorDataToken` is always bound to `visitorData` (session bound).
-- `videoIdToken` is bound to `videoId` (content bound), except for session bound clients where it is bound to `visitorData` instead. In that case it is the same value as `visitorDataToken`.
-- `coldStartToken` is a bootstrap token YouTube only accepts while a SABR session reports `StreamProtectionStatus=2`. It embeds the current time, so it is minted fresh on every response and must not be cached.
-- `expiresAt` is measured from mint time, so it never overstates how much life a cached token has left.
-
-Minting runs on a pool of workers. Requests are answered `503` when the queue is full and `504` when a worker does not finish in time, both governed by the `POT_*` variables above.
-
-**Which token to use:**
-
-| Client | Use |
-| --- | --- |
-| `WEB`, `MWEB`, `WEB_REMIX` | `videoIdToken` (content bound) |
-| Any `IOS*` or `ANDROID*` | `visitorDataToken` |
-| `TVHTML5`, `TVHTML5_SIMPLY`, `TV_SIMPLY` | `visitorDataToken` |
-
-Pass the matching `client` value and `videoIdToken` will already be bound correctly, so you can always just read `videoIdToken`.

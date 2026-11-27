@@ -1,10 +1,10 @@
-FROM --platform=$BUILDPLATFORM denoland/deno:latest AS builder
+FROM denoland/deno:latest AS builder
 
 WORKDIR /usr/src/app
 
 RUN apt-get update && apt-get install -y git
 
-ARG EJS_COMMIT=cd4e87f52e87ab6d8b318fd3a817adda6fafa8dc
+ARG EJS_COMMIT=c47fb1b54215afa4f6a3d557ad65bb724022f6ba
 RUN git init ejs && \
      cd ejs && \
      git remote add origin https://github.com/yt-dlp/ejs.git && \
@@ -19,19 +19,11 @@ RUN rm -rf ./ejs/.git ./ejs/node_modules || true
 
 COPY . .
 
-ARG TARGETARCH
-RUN case "$TARGETARCH" in \
-      amd64) TARGET=x86_64-unknown-linux-gnu ;; \
-      arm64) TARGET=aarch64-unknown-linux-gnu ;; \
-      *) echo "unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;; \
-    esac && \
-    deno compile \
+RUN deno compile \
     --no-check \
-    --target "$TARGET" \
     --output server \
     --allow-net --allow-read --allow-write --allow-env \
     --include worker.ts \
-    --include src/potWorker.ts \
     server.ts
 
 RUN mkdir -p /usr/src/app/player_cache && \
