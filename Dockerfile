@@ -1,4 +1,4 @@
-FROM denoland/deno:latest AS builder
+FROM --platform=$BUILDPLATFORM denoland/deno:latest AS builder
 
 WORKDIR /usr/src/app
 
@@ -19,7 +19,14 @@ RUN rm -rf ./ejs/.git ./ejs/node_modules || true
 
 COPY . .
 
-RUN deno compile \
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+        amd64) deno_target=x86_64-unknown-linux-gnu ;; \
+        arm64) deno_target=aarch64-unknown-linux-gnu ;; \
+        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    deno compile \
+    --target "$deno_target" \
     --no-check \
     --output server \
     --allow-net --allow-read --allow-write --allow-env \
