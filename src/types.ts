@@ -1,3 +1,4 @@
+import type { Worker } from "node:worker_threads";
 import type { Input as MainInput, Output as MainOutput } from "../ejs/src/yt/solver/main.ts";
 
 export interface Solvers {
@@ -55,8 +56,9 @@ export interface PoTokenResponse {
   expiresAt: string;
 }
 
-export interface WorkerWithStatus extends Worker {
-    isIdle?: boolean;
+export interface WorkerWithStatus {
+    worker: Worker;
+    isIdle: boolean;
 }
 
 export interface Task {
@@ -69,7 +71,7 @@ export type ApiRequest = SignatureRequest | StsRequest | ResolveUrlRequest;
 
 // Parsing into this context helps avoid multi copies of requests
 // since request body can only be read once. 
-import { PlayerScript } from "./player.ts";
+import type { PlayerScript } from "./player.ts";
 
 export interface RequestContext {
     req: Request;
