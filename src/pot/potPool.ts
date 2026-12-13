@@ -39,6 +39,8 @@ export class PotError extends Error {
 interface PotWorker {
   worker: Worker;
   inFlight: number;
+  /** Set once the worker answered anything; a worker that never did is broken, not crashed. */
+  served: boolean;
 }
 
 interface PendingTask {
@@ -68,9 +70,11 @@ function spawn(): PotWorker {
   const entry: PotWorker = {
     worker: new Worker(new URL("./potWorker.ts", import.meta.url)),
     inFlight: 0,
+    served: false,
   };
 
   entry.worker.on("message", (msg: { id: number; type: string; data: unknown }) => {
+    entry.served = true;
     const { id, type, data } = msg;
     settle(
       id,
@@ -103,7 +107,8 @@ function spawn(): PotWorker {
     }
 
     entry.worker.terminate();
-    workers.push(spawn());
+    // A worker that never served a request failed to load; respawning it would just loop.
+    if (entry.served) workers.push(spawn());
   });
 
   return entry;

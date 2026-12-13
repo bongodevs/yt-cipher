@@ -10,26 +10,19 @@ RUN git init ejs && \
     git checkout --detach FETCH_HEAD && \
     rm -rf .git node_modules
 
-FROM oven/bun:1-debian AS bun-builder
-WORKDIR /usr/src/app
+FROM oven/bun:1-debian AS bun
+WORKDIR /app
+ENV XDG_CACHE_HOME=/app/.cache
 COPY package.json ./
 RUN bun install --production
 COPY --from=ejs-src /work/ejs ./ejs
 COPY server.ts worker.ts ./
 COPY src ./src
 COPY docs ./docs
-RUN bun build --compile server.ts worker.ts --outfile server && \
-    mkdir -p /usr/src/app/.cache
-
-FROM gcr.io/distroless/cc-debian12 AS bun
-WORKDIR /app
-ENV XDG_CACHE_HOME=/app/.cache
-COPY --from=bun-builder /usr/src/app/server /app/server
-COPY --from=bun-builder --chown=nonroot:nonroot /usr/src/app/.cache /app/.cache
-COPY --from=bun-builder --chown=nonroot:nonroot /usr/src/app/docs /app/docs
-USER nonroot
+RUN mkdir -p /app/.cache && chown -R bun:bun /app
+USER bun
 EXPOSE 8001
-ENTRYPOINT ["/app/server"]
+ENTRYPOINT ["/usr/local/bin/bun", "server.ts"]
 
 FROM node:24-bookworm-slim AS node-builder
 WORKDIR /usr/src/app
