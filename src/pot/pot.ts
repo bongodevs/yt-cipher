@@ -1,12 +1,10 @@
 import process from "node:process";
-import {
-  BG,
+import { BG, buildURL, USER_AGENT } from "bgutils-js";
+import type {
   BgConfig,
-  buildURL,
   DescrambledChallenge,
   FetchFunction,
   SnapshotArgs,
-  USER_AGENT,
   WebPoSignalOutput,
 } from "bgutils-js";
 import { JSDOM, VirtualConsole } from "jsdom";

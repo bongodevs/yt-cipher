@@ -64,7 +64,7 @@ RUN deno compile \
     --output server \
     --allow-net --allow-read --allow-write --allow-env --allow-sys \
     --include worker.ts \
-    --include src/potWorker.ts \
+    --include src/pot/potWorker.ts \
     server.ts && \
     mkdir -p /usr/src/app/.cache
 

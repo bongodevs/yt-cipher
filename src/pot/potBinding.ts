@@ -1,5 +1,5 @@
 import { BG } from "bgutils-js";
-import { potColdStartTokens } from "./metrics.ts";
+import { potColdStartTokens } from "../metrics.ts";
 
 const SESSION_BOUND_CLIENTS = new Set(["TV_SIMPLY"]);
 

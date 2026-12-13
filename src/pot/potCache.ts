@@ -1,5 +1,5 @@
 import process from "node:process";
-import { InstrumentedLRU } from "./instrumentedCache.ts";
+import { InstrumentedLRU } from "../instrumentedCache.ts";
 
 /** One mint's tokens. Always a matched set: a token is only valid against its own visitorData. */
 export interface PotTokens {

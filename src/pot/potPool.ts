@@ -1,8 +1,9 @@
 import process from "node:process";
+import { Worker } from "node:worker_threads";
 import { potCache, type PotCacheEntry, type PotTokens } from "./potCache.ts";
 import { isSessionBound } from "./potBinding.ts";
-import { potTokens } from "./metrics.ts";
-import type { PoTokenRequest } from "./types.ts";
+import { potTokens } from "../metrics.ts";
+import type { PoTokenRequest } from "../types.ts";
 
 function num(name: string, fallback: number): number {
   const parsed = parseInt(process.env[name] || "", 10);
@@ -65,29 +66,26 @@ function settle(id: number, settleTask: (task: PendingTask) => void) {
 
 function spawn(): PotWorker {
   const entry: PotWorker = {
-    worker: new Worker(new URL("./potWorker.ts", import.meta.url).href, {
-      type: "module",
-    }),
+    worker: new Worker(new URL("./potWorker.ts", import.meta.url)),
     inFlight: 0,
   };
 
-  entry.worker.onmessage = (e: MessageEvent) => {
-    const { id, type, data } = e.data;
+  entry.worker.on("message", (msg: { id: number; type: string; data: unknown }) => {
+    const { id, type, data } = msg;
     settle(
       id,
       (task) =>
         type === "success" ? task.resolve(data as PotTokens) : task.reject(
           new PotError(
-            data?.message || "generation failed",
+            (data as { message?: string })?.message || "generation failed",
             "GENERATION_FAILED",
           ),
         ),
     );
-  };
+  });
 
-  entry.worker.onerror = (e: ErrorEvent) => {
-    e.preventDefault();
-    console.error("PoToken worker error:", e.message);
+  entry.worker.on("error", (error: Error) => {
+    console.error("PoToken worker error:", error.message);
 
     const index = workers.indexOf(entry);
     if (index >= 0) workers.splice(index, 1);
@@ -98,7 +96,7 @@ function spawn(): PotWorker {
           id,
           (t) =>
             t.reject(
-              new PotError(e.message || "worker died", "GENERATION_FAILED"),
+              new PotError(error.message || "worker died", "GENERATION_FAILED"),
             ),
         );
       }
@@ -106,17 +104,12 @@ function spawn(): PotWorker {
 
     entry.worker.terminate();
     workers.push(spawn());
-  };
+  });
 
   return entry;
 }
 
 export function initializePotWorkers() {
-  // shortcircuit: poToken mints need the Web Worker global, which Node.js has not got.
-  if (typeof Worker === "undefined") {
-    console.log("PoToken workers unavailable on this runtime, /generate_potoken will fail");
-    return;
-  }
   for (let i = 0; i < WORKER_COUNT; i++) {
     workers.push(spawn());
   }

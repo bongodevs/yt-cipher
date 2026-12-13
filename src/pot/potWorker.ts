@@ -1,3 +1,4 @@
+import { parentPort } from "node:worker_threads";
 import { potManager } from "./pot.ts";
 
 interface MintRequest {
@@ -8,16 +9,15 @@ interface MintRequest {
   contentBinding?: string;
 }
 
-const scope = globalThis as unknown as {
-  onmessage: ((e: MessageEvent<MintRequest>) => void) | null;
-  postMessage: (message: unknown) => void;
-};
+if (!parentPort) {
+  throw new Error("potWorker.ts must be executed inside a worker thread");
+}
 
-scope.onmessage = async (e: MessageEvent<MintRequest>) => {
-  const { id, visitorData, videoId, client, contentBinding } = e.data;
+parentPort.on("message", async (request: MintRequest) => {
+  const { id, visitorData, videoId, client, contentBinding } = request;
 
   try {
-    scope.postMessage({
+    parentPort!.postMessage({
       id,
       type: "success",
       data: await potManager.generatePoToken(
@@ -28,10 +28,10 @@ scope.onmessage = async (e: MessageEvent<MintRequest>) => {
       ),
     });
   } catch (error) {
-    scope.postMessage({
+    parentPort!.postMessage({
       id,
       type: "error",
       data: { message: error instanceof Error ? error.message : String(error) },
     });
   }
-};
+});

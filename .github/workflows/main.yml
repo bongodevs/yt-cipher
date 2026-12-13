@@ -49,8 +49,8 @@ jobs:
       if: matrix.runtime == 'deno'
       run: |
         deno install
-        deno check server.ts worker.ts
-        deno test --no-lock --allow-net --allow-read --allow-write --allow-env --allow-run test/
+        deno check server.ts worker.ts src/pot/potWorker.ts
+        deno test --no-lock --allow-net --allow-read --allow-write --allow-env --allow-run test/ src/pot/pot_test.ts
 
     - name: Run tests on Bun
       if: matrix.runtime == 'bun'

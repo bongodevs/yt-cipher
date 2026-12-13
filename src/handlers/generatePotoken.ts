@@ -1,5 +1,5 @@
-import { generatePotoken, PotError } from "../potPool.ts";
-import { coldStartToken } from "../potBinding.ts";
+import { generatePotoken, PotError } from "../pot/potPool.ts";
+import { coldStartToken } from "../pot/potBinding.ts";
 import type {
   PoTokenRequest,
   PoTokenResponse,

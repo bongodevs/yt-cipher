@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import process from "node:process";
 import { serveHttp } from "./src/httpServer.ts";
 import { initializeWorkers } from "./src/workerPool.ts";
-import { initializePotWorkers } from "./src/potPool.ts";
+import { initializePotWorkers } from "./src/pot/potPool.ts";
 import { initializeCache } from "./src/playerCache.ts";
 import { handleDecryptSignature } from "./src/handlers/decryptSignature.ts";
 import { handleGetSts } from "./src/handlers/getSts.ts";
