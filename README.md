@@ -38,6 +38,18 @@ cd yt-cipher
 docker compose up
 ```
 
+Pre-built images are published for each supported runtime (Deno is the default `:master` tag):
+- `ghcr.io/bongodevs/yt-cipher:master` / `:deno` (default, compiled Deno binary)
+- `ghcr.io/bongodevs/yt-cipher:bun` / `:master-bun` (compiled Bun binary)
+- `ghcr.io/bongodevs/yt-cipher:node` / `:master-node` (Node.js 24)
+
+To build a specific runtime locally:
+```bash
+docker build --target deno -t yt-cipher:deno .
+docker build --target bun -t yt-cipher:bun .
+docker build --target node -t yt-cipher:node .
+```
+
 To pull the latest image and restart the stack after updates:
 
 Linux/macOS:
