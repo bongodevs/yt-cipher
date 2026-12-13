@@ -1,3 +1,4 @@
+import process from "node:process";
 import {
   BG,
   BgConfig,
@@ -7,9 +8,9 @@ import {
   SnapshotArgs,
   USER_AGENT,
   WebPoSignalOutput,
-} from "npm:bgutils-js@3.2.0";
-import { JSDOM, VirtualConsole } from "npm:jsdom@29";
-import { type Context as InnertubeContext, Innertube } from "npm:youtubei.js@16.0.1";
+} from "bgutils-js";
+import { JSDOM, VirtualConsole } from "jsdom";
+import { type Context as InnertubeContext, Innertube } from "youtubei.js";
 import type { PotTokens } from "./potCache.ts";
 import { isSessionBound } from "./potBinding.ts";
 
@@ -22,9 +23,9 @@ const WEB_CLIENT_NAME = "WEB";
 const WEB_CLIENT_VERSION = "2.20260227.01.00";
 const GOOG_API_KEY = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw";
 
-const CREATE_USE_YT_API = Deno.env.get("POT_CREATE_USE_YT_API") === "true";
+const CREATE_USE_YT_API = process.env.POT_CREATE_USE_YT_API === "true";
 const GENERATEIT_USE_YT_API =
-  Deno.env.get("POT_GENERATEIT_USE_YT_API") !== "false";
+  process.env.POT_GENERATEIT_USE_YT_API !== "false";
 
 /** A BotGuard challenge plus the request key that produced it. The two must match. */
 type ChallengeResult = {

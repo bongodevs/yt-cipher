@@ -1,10 +1,11 @@
+import process from "node:process";
 import { potCache, type PotCacheEntry, type PotTokens } from "./potCache.ts";
 import { isSessionBound } from "./potBinding.ts";
 import { potTokens } from "./metrics.ts";
 import type { PoTokenRequest } from "./types.ts";
 
 function num(name: string, fallback: number): number {
-  const parsed = parseInt(Deno.env.get(name) || "", 10);
+  const parsed = parseInt(process.env[name] || "", 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
@@ -22,12 +23,15 @@ export interface PotResult extends PotTokens {
 }
 
 export class PotError extends Error {
+  readonly code: "QUEUE_FULL" | "TIMEOUT" | "GENERATION_FAILED";
+
   constructor(
     message: string,
-    readonly code: "QUEUE_FULL" | "TIMEOUT" | "GENERATION_FAILED",
+    code: "QUEUE_FULL" | "TIMEOUT" | "GENERATION_FAILED",
   ) {
     super(message);
     this.name = "PotError";
+    this.code = code;
   }
 }
 
@@ -108,6 +112,11 @@ function spawn(): PotWorker {
 }
 
 export function initializePotWorkers() {
+  // shortcircuit: poToken mints need the Web Worker global, which Node.js has not got.
+  if (typeof Worker === "undefined") {
+    console.log("PoToken workers unavailable on this runtime, /generate_potoken will fail");
+    return;
+  }
   for (let i = 0; i < WORKER_COUNT; i++) {
     workers.push(spawn());
   }
