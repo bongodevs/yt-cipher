@@ -29,7 +29,7 @@ async function baseHandler(req: Request): Promise<Response> {
                 });
             } catch {
                 return new Response(
-                    "Homepage not found. Please refer to the API spec at https://github.com/kikkia/yt-cipher?tab=readme-ov-file#api-specification",
+                    "Homepage not found. Please refer to the API spec at https://github.com/bongodevs/yt-cipher?tab=readme-ov-file#api-specification",
                     {
                         status: 404,
                         headers: { "Content-Type": "text/plain" },
