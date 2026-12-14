@@ -38,13 +38,15 @@ export class PotError extends Error {
 
 interface PotWorker {
   worker: Worker;
-  inFlight: number;
+  active?: number;
   /** Set once the worker answered anything; a worker that never did is broken, not crashed. */
   served: boolean;
 }
 
 interface PendingTask {
-  owner: PotWorker;
+  owner?: PotWorker;
+  request: PoTokenRequest;
+  deadline: number;
   timer: ReturnType<typeof setTimeout>;
   resolve: (tokens: PotTokens) => void;
   reject: (error: Error) => void;
@@ -54,7 +56,28 @@ const workers: PotWorker[] = [];
 const pending = new Map<number, PendingTask>();
 const inFlightByKey = new Map<string, Promise<PotCacheEntry>>();
 let nextId = 1;
-let roundRobin = 0;
+let makeWorker = () => new Worker(new URL("./potWorker.ts", import.meta.url));
+
+// A worker shares one JS global and manager. An async message handler alone does
+// not prevent a second request from mutating that state while the first awaits.
+// Keep queued requests in pending so the existing timeout and capacity apply.
+function pump() {
+  for (const [id, task] of pending) {
+    if (task.owner) continue;
+    // The timer can still be waiting in the event loop when another job finishes.
+    if (performance.now() >= task.deadline) continue;
+    const worker = workers.find((w) => w.active === undefined);
+    if (!worker) return;
+    task.owner = worker;
+    worker.active = id;
+    try {
+      worker.worker.postMessage({ ...task.request, id });
+    } catch (error) {
+      retire(worker, new PotError(String(error), "GENERATION_FAILED"));
+      return;
+    }
+  }
+}
 
 function settle(id: number, settleTask: (task: PendingTask) => void) {
   const task = pending.get(id);
@@ -62,18 +85,42 @@ function settle(id: number, settleTask: (task: PendingTask) => void) {
 
   pending.delete(id);
   clearTimeout(task.timer);
-  task.owner.inFlight--;
+  if (task.owner) task.owner.active = undefined;
   settleTask(task);
+  pump();
+}
+
+function retire(entry: PotWorker, error: PotError) {
+  const index = workers.indexOf(entry);
+  if (index < 0) return; // exit following an error or an intentional termination
+  workers.splice(index, 1);
+  entry.worker.terminate();
+  // Avoid a restart loop on module load failure. Timed-out workers can be replaced.
+  if (entry.served || error.code === "TIMEOUT") {
+    try {
+      workers.push(spawn());
+    } catch (err) {
+      console.error("Could not replace PoToken worker", err);
+    }
+  }
+  if (entry.active !== undefined) {
+    settle(entry.active, (task) => task.reject(error));
+  }
+  if (!workers.length) {
+    for (const id of pending.keys()) {
+      settle(id, (task) => task.reject(error));
+    }
+  }
 }
 
 function spawn(): PotWorker {
   const entry: PotWorker = {
-    worker: new Worker(new URL("./potWorker.ts", import.meta.url)),
-    inFlight: 0,
+    worker: makeWorker(),
     served: false,
   };
 
   entry.worker.on("message", (msg: { id: number; type: string; data: unknown }) => {
+    if (msg.id !== entry.active) return;
     entry.served = true;
     const { id, type, data } = msg;
     settle(
@@ -91,30 +138,18 @@ function spawn(): PotWorker {
   entry.worker.on("error", (error: Error) => {
     console.error("PoToken worker error:", error.message);
 
-    const index = workers.indexOf(entry);
-    if (index >= 0) workers.splice(index, 1);
-
-    for (const [id, task] of pending) {
-      if (task.owner === entry) {
-        settle(
-          id,
-          (t) =>
-            t.reject(
-              new PotError(error.message || "worker died", "GENERATION_FAILED"),
-            ),
-        );
-      }
-    }
-
-    entry.worker.terminate();
-    // A worker that never served a request failed to load; respawning it would just loop.
-    if (entry.served) workers.push(spawn());
+    retire(entry, new PotError(error.message || "worker died", "GENERATION_FAILED"));
+  });
+  entry.worker.on("exit", () => {
+    retire(entry, new PotError("worker exited", "GENERATION_FAILED"));
   });
 
   return entry;
 }
 
-export function initializePotWorkers() {
+export function initializePotWorkers(factory = makeWorker) {
+  if (workers.length) return;
+  makeWorker = factory;
   for (let i = 0; i < WORKER_COUNT; i++) {
     workers.push(spawn());
   }
@@ -132,26 +167,23 @@ function dispatch(req: PoTokenRequest): Promise<PotTokens> {
     );
   }
 
-  const owner = workers.reduce(
-    (a, b) => (b.inFlight < a.inFlight ? b : a),
-    workers[roundRobin++ % workers.length],
-  );
   const id = nextId++;
 
   return new Promise<PotTokens>((resolve, reject) => {
     const timer = setTimeout(
-      () =>
-        settle(
-          id,
-          (task) =>
-            task.reject(new PotError("generation timed out", "TIMEOUT")),
-        ),
+      () => {
+        // A timeout does not cancel work inside a worker. Retire it before
+        // releasing its slot. A still-queued request has no worker to retire.
+        const owner = pending.get(id)?.owner;
+        const error = new PotError("generation timed out", "TIMEOUT");
+        if (owner) retire(owner, error);
+        else settle(id, (task) => task.reject(error));
+      },
       REQUEST_TIMEOUT,
     );
 
-    pending.set(id, { owner, timer, resolve, reject });
-    owner.inFlight++;
-    owner.worker.postMessage({ id, ...req });
+    pending.set(id, { request: req, deadline: performance.now() + REQUEST_TIMEOUT, timer, resolve, reject });
+    pump();
   });
 }
 

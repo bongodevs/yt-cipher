@@ -62,7 +62,7 @@ jobs:
       if: matrix.runtime == 'node'
       run: |
         npm install
-        node --test test/metrics_test.ts test/server_integration_test.ts
+        node --test test/metrics_test.ts test/server_integration_test.ts test/pot_pool_test.ts
 
   build-and-push:
     needs: test
