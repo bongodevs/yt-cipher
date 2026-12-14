@@ -56,13 +56,13 @@ jobs:
       if: matrix.runtime == 'bun'
       run: |
         bun install
-        bun test test/metrics_test.ts test/server_integration_test.ts
+        bun test test/metrics_test.ts test/server_integration_test.ts test/player_cache_test.ts
 
     - name: Run tests on Node.js
       if: matrix.runtime == 'node'
       run: |
         npm install
-        node --test test/metrics_test.ts test/server_integration_test.ts test/pot_pool_test.ts
+        node --test test/metrics_test.ts test/server_integration_test.ts test/player_cache_test.ts test/pot_pool_test.ts
 
   build-and-push:
     needs: test

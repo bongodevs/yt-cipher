@@ -1,4 +1,4 @@
-import { mkdir, readdir, stat, unlink, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, stat, unlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import process from "node:process";
 import { cacheSize, playerScriptFetches } from "./metrics.ts";
@@ -36,7 +36,7 @@ function resolveCacheHome(): string {
 export const CACHE_HOME = resolveCacheHome();
 export const CACHE_DIR = join(CACHE_HOME, 'yt-cipher', 'player_cache');
 
-export async function getPlayerFilePath(playerScript: PlayerScript): Promise<string> {
+async function playerPath(playerScript: PlayerScript): Promise<string> {
     const playerUrl = playerScript.toUrl();
     let cacheKey: string;
     if (ignorePlayerScriptRegion) {
@@ -49,33 +49,70 @@ export async function getPlayerFilePath(playerScript: PlayerScript): Promise<str
         const hashBuffer = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(playerUrl));
         cacheKey = Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('');
     }
-    const filePath = join(CACHE_DIR, `${cacheKey}.js`);
+    return join(CACHE_DIR, `${cacheKey}.js`);
+}
 
+type PlayerFile = { path: string; cached: boolean };
+const loading = new Map<string, Promise<PlayerFile>>();
+
+export async function getPlayerFilePath(player: PlayerScript): Promise<string> {
+    return (await loadPlayerFile(player)).path;
+}
+
+export async function loadPlayerFile(player: PlayerScript, refresh = false): Promise<PlayerFile> {
+    const path = await playerPath(player);
+    // Include the disk lookup in the shared operation so a late stat cannot start a second write.
+    const active = loading.get(path);
+    if (active) {
+        const file = await active;
+        if (!refresh || !file.cached) return file;
+        return loadPlayerFile(player, true);
+    }
+    const pending = readOrDownload(path, player.toUrl(), refresh);
+    loading.set(path, pending);
     try {
-        const fileStat = await stat(filePath);
-        // updated time on file mark it as recently used.
-        await utimes(filePath, new Date(), fileStat.mtime ?? new Date());
-        return filePath;
-    } catch (error) {
-        if (isNotFoundError(error)) {
-            console.log(`Cache miss for player: ${playerUrl}. Fetching...`);
-            const response = await fetch(playerUrl);
-            playerScriptFetches.labels({ status: String(response.status) }).inc();
-            if (!response.ok) {
-                throw new Error(`Failed to fetch player from ${playerUrl}: ${response.statusText}`);
-            }
-            const playerContent = await response.text();
-            await writeFile(filePath, playerContent, "utf-8");
+        return await pending;
+    } finally {
+        loading.delete(path);
+    }
+}
 
-            // Update cache size for metrics
-            const entries = await readdir(CACHE_DIR);
-            cacheSize.labels({ cache_name: 'player' }).set(entries.length);
-            
-            console.log(`Saved player to cache: ${filePath}`);
-            return filePath;
+async function readOrDownload(path: string, url: string, refresh: boolean): Promise<PlayerFile> {
+    if (!refresh) {
+        try {
+            const info = await stat(path);
+            if (info.size > 0) {
+                await utimes(path, new Date(), info.mtime);
+                return { path, cached: true };
+            }
+        } catch (error) {
+            if (!isNotFoundError(error)) throw error;
         }
+    }
+
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    playerScriptFetches.labels({ status: String(response.status) }).inc();
+    if (response.status !== 200) {
+        throw new Error(`Failed to fetch player from ${url}: HTTP ${response.status}`);
+    }
+    const content = await response.text();
+    if (!content.trim() || /^\s*</.test(content) || /text\/html/i.test(response.headers.get("content-type") ?? "")) {
+        throw new Error("Expected a non-empty JavaScript player response");
+    }
+
+    // Readers see either the previous file or the complete replacement, even across processes.
+    const temp = `${path}.${crypto.randomUUID()}.tmp`;
+    try {
+        await writeFile(temp, content, { flag: "wx" });
+        await rename(temp, path);
+    } catch (error) {
+        await unlink(temp).catch(() => {});
         throw error;
     }
+    const entries = await readdir(CACHE_DIR);
+    cacheSize.labels({ cache_name: "player" }).set(entries.filter(name => name.endsWith(".js")).length);
+    console.log(`Saved player to cache: ${path}`);
+    return { path, cached: false };
 }
 
 export async function initializeCache() {
