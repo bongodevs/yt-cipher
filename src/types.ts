@@ -43,6 +43,8 @@ export interface PoTokenRequest {
   client?: string;
   /** Binds the content token to an arbitrary string instead of the videoId. */
   contentBinding?: string;
+  /** Mint a new token even if an unexpired or in-flight one exists (SABR protection refresh). */
+  refresh?: boolean;
 }
 
 export interface PoTokenResponse {

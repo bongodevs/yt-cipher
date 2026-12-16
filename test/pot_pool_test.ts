@@ -83,4 +83,36 @@ test("overlapping requests never share a worker and expired work is discarded", 
   const crash = request("crash");
   workers[4].emit("exit", 1);
   await assert.rejects(crash, { code: "GENERATION_FAILED" });
+
+  // A cached token is reused, but a protection refresh must dispatch a new mint.
+  const cached = request("cached");
+  assert.deepEqual(assigned.slice(-1), ["cached"]);
+  workers[5].complete();
+  assert.equal((await cached).videoIdToken, "cached");
+  assert.equal((await request("cached")).videoIdToken, "cached");
+  assert.deepEqual(assigned.slice(-1), ["cached"]);
+
+  const beforeRefresh = assigned.length;
+  const refreshed = generatePotoken({
+    client: "WEB",
+    videoId: "cached",
+    refresh: true,
+  });
+  assert.equal(assigned.length, beforeRefresh + 1);
+  assert.deepEqual(assigned.slice(-1), ["cached"]);
+  workers[5].complete();
+  assert.equal((await refreshed).videoIdToken, "cached");
+
+  // A refresh also does not join a normal mint still in flight for the same key.
+  const normal = request("both");
+  const parallel = generatePotoken({
+    client: "WEB",
+    videoId: "both",
+    refresh: true,
+  });
+  assert.deepEqual(assigned.slice(-2), ["both", "both"]);
+  workers[5].complete();
+  workers[6].complete();
+  assert.equal((await normal).videoIdToken, "both");
+  assert.equal((await parallel).videoIdToken, "both");
 });

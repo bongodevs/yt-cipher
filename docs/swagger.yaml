@@ -110,6 +110,12 @@ paths:
                     TVHTML5* client, plus TV_SIMPLY) get a videoIdToken bound to
                     visitorData instead of videoId. Any other value, or omitting the
                     field, binds videoIdToken to videoId. Case insensitive.
+                contentBinding:
+                  type: string
+                  description: Bind videoIdToken to this value instead of videoId
+                refresh:
+                  type: boolean
+                  description: Skip cached and in-flight tokens and mint a new one
       responses:
         '200':
           description: PO Token generated successfully

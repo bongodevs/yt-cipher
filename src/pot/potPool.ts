@@ -216,21 +216,26 @@ export function reuseMs(
 export async function generatePotoken(req: PoTokenRequest): Promise<PotResult> {
   const key = cacheKey(req);
 
-  const cached = potCache.get(key);
-  if (cached && Date.now() - cached.mintedAt < reuseMs(req)) {
-    return result(req, cached, "reused");
+  if (!req.refresh) {
+    const cached = potCache.get(key);
+    if (cached && Date.now() - cached.mintedAt < reuseMs(req)) {
+      return result(req, cached, "reused");
+    }
+
+    const existing = inFlightByKey.get(key);
+    if (existing) return result(req, await existing, "reused");
   }
 
-  const existing = inFlightByKey.get(key);
-  if (existing) return result(req, await existing, "reused");
-
-  const minting = dispatch(req)
+  let minting: Promise<PotCacheEntry>;
+  minting = dispatch(req)
     .then((tokens) => {
       const entry: PotCacheEntry = { ...tokens, mintedAt: Date.now() };
       potCache.set(key, entry);
       return entry;
     })
-    .finally(() => inFlightByKey.delete(key));
+    .finally(() => {
+      if (inFlightByKey.get(key) === minting) inFlightByKey.delete(key);
+    });
 
   inFlightByKey.set(key, minting);
   return result(req, await minting, "minted");

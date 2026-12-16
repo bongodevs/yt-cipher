@@ -253,6 +253,8 @@ Mints a PO Token (proof of origin). Returns two tokens so the caller can pick th
 - `visitorData` (string, optional): Existing visitor data to bind against. Generated for you if omitted.
 - `videoId` (string, optional): Video ID to bind against. Omit it and only `visitorDataToken` is returned.
 - `client` (string, optional): Innertube client name, case insensitive. Only affects what `videoIdToken` is bound to.
+- `contentBinding` (string, optional): Bind `videoIdToken` to this value instead of the `videoId`.
+- `refresh` (boolean, optional): Skip cached and in-flight tokens and mint a new one. Use it when re-minting for a running SABR session.
 
 **Successful Response:**
 
