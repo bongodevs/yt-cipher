@@ -7,7 +7,6 @@ interface MintRequest {
   videoId?: string;
   client?: string;
   contentBinding?: string;
-  refresh?: boolean;
 }
 
 if (!parentPort) {
@@ -15,7 +14,7 @@ if (!parentPort) {
 }
 
 parentPort.on("message", async (request: MintRequest) => {
-  const { id, visitorData, videoId, client, contentBinding, refresh } = request;
+  const { id, visitorData, videoId, client, contentBinding } = request;
 
   try {
     parentPort!.postMessage({
@@ -26,7 +25,6 @@ parentPort.on("message", async (request: MintRequest) => {
         videoId,
         client,
         contentBinding,
-        refresh,
       ),
     });
   } catch (error) {

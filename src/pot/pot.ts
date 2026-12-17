@@ -543,7 +543,6 @@ export class PoTokenManager {
     videoId?: string,
     client?: string,
     contentBinding?: string,
-    refresh = false,
   ): Promise<PotTokens> {
     if (!visitorData) {
       visitorData = (await this.generateVisitorData()) || undefined;
@@ -557,7 +556,9 @@ export class PoTokenManager {
       requestKey: PoTokenManager.REQUEST_KEY,
     };
 
-    let tokenMinter = refresh ? undefined : this._minterCache.get(visitorData);
+    // Reuse the cached BotGuard minter: a refresh only needs to mint a new token against the
+    // integrity token that is already initialized, not run BotGuard again.
+    let tokenMinter = this._minterCache.get(visitorData);
     if (!tokenMinter || new Date() >= tokenMinter.expiry) {
       tokenMinter = await this.generateTokenMinter(bgConfig);
       // Key by both the requested input and the visitor the integrity token is actually bound
