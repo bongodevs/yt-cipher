@@ -22,6 +22,7 @@ test("overlapping requests never share a worker and expired work is discarded", 
     else process.env[key] = value;
   }
   const workers: FakeWorker[] = [];
+  const workerEnvs: (Record<string, string | undefined> | undefined)[] = [];
   const assigned: string[] = [];
   class FakeWorker extends EventEmitter {
     current?: { id: number; videoId: string };
@@ -49,7 +50,8 @@ test("overlapping requests never share a worker and expired work is discarded", 
       this.terminated = true;
     }
   }
-  initializePotWorkers(() => {
+  initializePotWorkers((env) => {
+    workerEnvs.push(env);
     const worker = new FakeWorker();
     workers.push(worker);
     return worker as unknown as Worker;
@@ -115,4 +117,25 @@ test("overlapping requests never share a worker and expired work is discarded", 
   workers[6].complete();
   assert.equal((await normal).videoIdToken, "both");
   assert.equal((await parallel).videoIdToken, "both");
+
+  // A worker that needs a geo timezone is replaced with a TZ-seeded worker and its task retried.
+  const savedTz = process.env.TZ;
+  const tzTask = request("tz");
+  const tzWorker = workers.find((worker) => worker.current?.videoId === "tz")!;
+  const tzId = tzWorker.current!.id;
+  tzWorker.current = undefined;
+  tzWorker.emit("message", {
+    id: tzId,
+    type: "timezone",
+    data: { tz: "Europe/Oslo" },
+  });
+  assert.equal(tzWorker.terminated, true);
+  assert.equal(process.env.TZ, "Europe/Oslo");
+  assert.equal(workerEnvs[workerEnvs.length - 1]?.TZ, "Europe/Oslo");
+  const retried = workers.find((worker) => worker.current?.videoId === "tz")!;
+  assert.notEqual(retried, tzWorker);
+  retried.complete();
+  assert.equal((await tzTask).videoIdToken, "tz");
+  if (savedTz === undefined) delete process.env.TZ;
+  else process.env.TZ = savedTz;
 });

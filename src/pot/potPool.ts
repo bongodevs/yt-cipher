@@ -56,7 +56,12 @@ const workers: PotWorker[] = [];
 const pending = new Map<number, PendingTask>();
 const inFlightByKey = new Map<string, Promise<PotCacheEntry>>();
 let nextId = 1;
-let makeWorker = () => new Worker(new URL("./potWorker.ts", import.meta.url));
+let makeWorker = (env?: Record<string, string | undefined>) =>
+  new Worker(
+    new URL("./potWorker.ts", import.meta.url),
+    env ? { env } : undefined,
+  );
+let workerTz: string | undefined;
 
 // A worker shares one JS global and manager. An async message handler alone does
 // not prevent a second request from mutating that state while the first awaits.
@@ -114,12 +119,29 @@ function retire(entry: PotWorker, error: PotError) {
 }
 
 function spawn(): PotWorker {
+  const env = workerTz ? { ...process.env, TZ: workerTz } : undefined;
   const entry: PotWorker = {
-    worker: makeWorker(),
+    worker: makeWorker(env),
     served: false,
   };
 
   entry.worker.on("message", (msg: { id: number; type: string; data: unknown }) => {
+    if (msg.type === "timezone") {
+      const tz = (msg.data as { tz?: unknown } | undefined)?.tz;
+      if (msg.id !== entry.active || typeof tz !== "string" || !tz) return;
+      const task = pending.get(msg.id);
+      entry.active = undefined;
+      if (task?.owner === entry) task.owner = undefined;
+      const index = workers.indexOf(entry);
+      if (index >= 0) workers.splice(index, 1);
+      entry.worker.terminate();
+      workerTz = tz;
+      process.env.TZ = tz;
+      new Date().getTimezoneOffset();
+      workers.push(spawn());
+      pump();
+      return;
+    }
     if (msg.id !== entry.active) return;
     entry.served = true;
     const { id, type, data } = msg;

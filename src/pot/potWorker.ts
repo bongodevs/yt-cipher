@@ -1,5 +1,5 @@
 import { parentPort } from "node:worker_threads";
-import { potManager } from "./pot.ts";
+import { potManager, TimezoneSyncError } from "./pot.ts";
 
 interface MintRequest {
   id: number;
@@ -28,6 +28,14 @@ parentPort.on("message", async (request: MintRequest) => {
       ),
     });
   } catch (error) {
+    if (error instanceof TimezoneSyncError) {
+      parentPort!.postMessage({
+        id,
+        type: "timezone",
+        data: { tz: error.tz },
+      });
+      return;
+    }
     parentPort!.postMessage({
       id,
       type: "error",

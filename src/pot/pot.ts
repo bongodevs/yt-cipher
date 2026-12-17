@@ -124,6 +124,34 @@ function toDescrambledChallenge(
   };
 }
 
+export class TimezoneSyncError extends Error {
+  readonly tz: string;
+
+  constructor(tz: string) {
+    super(`Worker timezone must be ${tz}`);
+    this.name = "TimezoneSyncError";
+    this.tz = tz;
+  }
+}
+
+function requireGeoTimezone(gl: unknown): void {
+  const current = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (current && current !== "UTC" && current !== "Etc/UTC") return;
+  if (typeof gl !== "string" || !/^[A-Za-z]{2}$/.test(gl.trim())) return;
+  let tz: string | undefined;
+  try {
+    const locale = new Intl.Locale(`und-${gl.trim().toUpperCase()}`) as unknown as {
+      getTimeZones?: () => string[];
+    };
+    tz = locale.getTimeZones?.()[0];
+  } catch {
+    return;
+  }
+  if (tz && tz !== "UTC" && tz !== "Etc/UTC") {
+    throw new TimezoneSyncError(tz);
+  }
+}
+
 export class PoTokenManager {
   private static readonly REQUEST_KEY = "O43z0dpjhgX20SCx4KAo";
   /** How many per-visitor integrity tokens a worker keeps before evicting the oldest. */
@@ -213,6 +241,7 @@ export class PoTokenManager {
           return result;
         }
       } catch (e) {
+        if (e instanceof TimezoneSyncError) throw e;
         console.warn(
           "BotGuard challenge source failed:",
           e instanceof Error ? e.message : e,
@@ -245,6 +274,16 @@ export class PoTokenManager {
     const config = html.match(/ytcfg\.set\(({.+?})\);/s)?.[1];
     if (config) {
       const parsed = JSON.parse(config) as Record<string, unknown>;
+      const gl =
+        (typeof parsed.INNERTUBE_CONTEXT_GL === "string" &&
+          parsed.INNERTUBE_CONTEXT_GL) ||
+        (typeof parsed.GL === "string" && parsed.GL) ||
+        (parsed.INNERTUBE_CONTEXT as { client?: { gl?: unknown } } | undefined)
+          ?.client?.gl;
+      // BotGuard attests the runtime timezone against the request IP. A UTC container on a
+      // non-UTC egress mints tokens the streaming backend refuses (StreamProtectionStatus=2);
+      // worker Intl timezone is fixed at startup, so the main thread has to respawn with TZ set.
+      requireGeoTimezone(gl);
       const yt = { config_: parsed };
       const global = globalThis as unknown as {
         window: Record<string, unknown>;
