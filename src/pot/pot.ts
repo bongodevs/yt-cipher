@@ -8,7 +8,7 @@ import type {
   WebPoSignalOutput,
 } from "bgutils-js";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { type Context as InnertubeContext, Innertube } from "youtubei.js";
+import { Innertube } from "youtubei.js";
 import type { PotTokens } from "./potCache.ts";
 import { isSessionBound } from "./potBinding.ts";
 
@@ -30,6 +30,8 @@ type ChallengeResult = {
   challenge: DescrambledChallenge;
   requestKey: string;
   source: string;
+  /** The visitorData the challenge was served for, when the source names one. */
+  visitorData?: string;
 };
 
 type Minter = Awaited<ReturnType<typeof BG.WebPoMinter.create>>;
@@ -38,6 +40,8 @@ type TokenMinter = {
   expiry: Date;
   integrityToken: string;
   minter: Minter;
+  /** The visitorData this integrity token is paired with. */
+  visitorData: string;
 };
 
 /** The four VM entry points BotGuard hands back through its setup callback. */
@@ -190,13 +194,13 @@ export class PoTokenManager {
    */
   private async getDescrambledChallenge(
     bgConfig: BgConfig,
-    innertubeContext?: InnertubeContext,
+    visitorData: string,
   ): Promise<ChallengeResult> {
     const attempts: Array<() => Promise<ChallengeResult | undefined>> = [
       () => this.challengeFromHomePage(bgConfig),
       () => this.challengeFromTvConfig(bgConfig),
       () => this.challengeFromWaa(bgConfig),
-      () => this.challengeFromAttGet(bgConfig, innertubeContext),
+      () => this.challengeFromAttGet(bgConfig, visitorData),
     ];
 
     for (const attempt of attempts) {
@@ -235,16 +239,33 @@ export class PoTokenManager {
     }
     const html = await response.text();
 
-    // The VM reads experiment flags and the client config out of `yt.config_`.
+    // The VM reads experiment flags and the client config out of `yt.config_`. The homepage
+    // challenge is bound to this page's VISITOR_DATA, so carry it with the challenge.
+    let visitorData: string | undefined;
     const config = html.match(/ytcfg\.set\(({.+?})\);/s)?.[1];
     if (config) {
-      const yt = { config_: JSON.parse(config) };
+      const parsed = JSON.parse(config) as Record<string, unknown>;
+      const yt = { config_: parsed };
       const global = globalThis as unknown as {
         window: Record<string, unknown>;
         yt?: unknown;
       };
       global.window.yt = yt;
       global.yt = yt;
+
+      const topLevel = parsed.VISITOR_DATA;
+      if (typeof topLevel === "string" && topLevel) {
+        visitorData = topLevel;
+      } else {
+        const client = (
+          parsed.INNERTUBE_CONTEXT as
+            | { client?: { visitorData?: unknown } }
+            | undefined
+        )?.client;
+        if (typeof client?.visitorData === "string" && client.visitorData) {
+          visitorData = client.visitorData;
+        }
+      }
     }
 
     const attestation = html.match(/window\.ytAtN\(\s*({[\s\S]*?})\s*\)/);
@@ -259,6 +280,7 @@ export class PoTokenManager {
       challenge,
       requestKey: PoTokenManager.REQUEST_KEY,
       source: "home page",
+      visitorData,
     };
   }
 
@@ -312,16 +334,13 @@ export class PoTokenManager {
    */
   private async challengeFromAttGet(
     bgConfig: BgConfig,
-    innertubeContext?: InnertubeContext,
+    visitorData: string,
   ): Promise<ChallengeResult | undefined> {
-    if (!innertubeContext) {
-      const innertube = await this.getInnertube();
-      innertubeContext = innertube.session.context;
-    }
-    const context = innertubeContext ?? {
+    const context = {
       client: {
         clientName: WEB_CLIENT_NAME,
         clientVersion: WEB_CLIENT_VERSION,
+        visitorData,
       },
     };
 
@@ -431,14 +450,23 @@ export class PoTokenManager {
     };
   }
 
-  private async generateTokenMinter(
-    bgConfig: BgConfig,
-    innertubeContext?: InnertubeContext,
-  ): Promise<TokenMinter> {
-    const { challenge, requestKey } = await this.getDescrambledChallenge(
-      bgConfig,
-      innertubeContext,
-    );
+  private async generateTokenMinter(bgConfig: BgConfig): Promise<TokenMinter> {
+    // A BotGuard snapshot can occasionally come back without a minter (PMD:Undefined).
+    // That snapshot is unusable, so fetch and snapshot a fresh challenge once before failing.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.createTokenMinter(bgConfig);
+      } catch (error) {
+        const missingMinter = error instanceof Error &&
+            error.message.includes("PMD:Undefined");
+        if (attempt > 0 || !missingMinter) throw error;
+      }
+    }
+  }
+
+  private async createTokenMinter(bgConfig: BgConfig): Promise<TokenMinter> {
+    const { challenge, requestKey, visitorData } =
+      await this.getDescrambledChallenge(bgConfig, bgConfig.identifier);
 
     const vm = await this.loadVm(challenge, bgConfig.globalObj, bgConfig.fetch);
 
@@ -492,22 +520,22 @@ export class PoTokenManager {
         integrityTokenData,
         webPoSignalOutput,
       ),
+      visitorData: visitorData || bgConfig.identifier,
     };
 
     console.log(
       `BotGuard integrity token minted (ttl=${ttlSecs}s, expires=${tokenMinter.expiry.toISOString()})`,
     );
+    return tokenMinter;
+  }
 
-    // Key by the visitor the integrity token was minted for: a worker serves many visitors, and an
-    // attestation bound to one is not interchangeable with another — the SABR backend refuses the
-    // mismatch and parks the session at `StreamProtectionStatus=2`.
-    this._minterCache.set(bgConfig.identifier, tokenMinter);
+  private cacheMinter(key: string, tokenMinter: TokenMinter): void {
+    this._minterCache.set(key, tokenMinter);
     while (this._minterCache.size > PoTokenManager.MINTER_CACHE_LIMIT) {
       const oldest = this._minterCache.keys().next().value;
       if (oldest === undefined) break;
       this._minterCache.delete(oldest);
     }
-    return tokenMinter;
   }
 
   async generatePoToken(
@@ -515,6 +543,7 @@ export class PoTokenManager {
     videoId?: string,
     client?: string,
     contentBinding?: string,
+    refresh = false,
   ): Promise<PotTokens> {
     if (!visitorData) {
       visitorData = (await this.generateVisitorData()) || undefined;
@@ -528,31 +557,39 @@ export class PoTokenManager {
       requestKey: PoTokenManager.REQUEST_KEY,
     };
 
-    let tokenMinter = this._minterCache.get(visitorData);
+    let tokenMinter = refresh ? undefined : this._minterCache.get(visitorData);
     if (!tokenMinter || new Date() >= tokenMinter.expiry) {
-      const innertube = await this.getInnertube();
-      tokenMinter = await this.generateTokenMinter(
-        bgConfig,
-        innertube.session.context,
-      );
+      tokenMinter = await this.generateTokenMinter(bgConfig);
+      // Key by both the requested input and the visitor the integrity token is actually bound
+      // to: the homepage challenge names its own visitor, and the returned token+visitor pair
+      // has to agree with the SABR session, or the backend parks it at status 2.
+      this.cacheMinter(visitorData, tokenMinter);
+      if (tokenMinter.visitorData !== visitorData) {
+        this.cacheMinter(tokenMinter.visitorData, tokenMinter);
+      }
     }
 
-    const visitorDataToken = await mint(tokenMinter.minter, visitorData);
+    const effectiveVisitor = tokenMinter.visitorData;
+    const visitorDataToken = await mint(tokenMinter.minter, effectiveVisitor);
 
     // TVHTML5 binds to a living room nonce that is neither the videoId nor the visitorData, so an
     // explicit binding overrides what the client name would otherwise imply.
     const binding = contentBinding ??
-      (!videoId ? undefined : isSessionBound(client) ? visitorData : videoId);
+      (!videoId
+        ? undefined
+        : isSessionBound(client)
+        ? effectiveVisitor
+        : videoId);
 
     const videoIdToken = !binding
       ? undefined
-      : binding === visitorData
+      : binding === effectiveVisitor
       ? visitorDataToken
       : await mint(tokenMinter.minter, binding);
 
     return {
       visitorDataToken,
-      visitorData,
+      visitorData: effectiveVisitor,
       videoIdToken,
       contentBinding: binding,
     };
